@@ -13,6 +13,8 @@ interface PaceCataloguePickerProps {
   subjectLabel: string;
   title?: string;
   description?: string;
+  /** Spare copies held in extras stock, by PACE number. */
+  extraCounts?: ReadonlyMap<number, number> | undefined;
 }
 
 export const PACE_PICKER_WINDOW_SIZE = 12;
@@ -30,6 +32,7 @@ export function PaceCataloguePicker({
   subjectLabel,
   title = 'PACEs to plan next',
   description,
+  extraCounts,
 }: PaceCataloguePickerProps) {
   const titleId = useId();
   const [visibleCount, setVisibleCount] = useState(PACE_PICKER_WINDOW_SIZE);
@@ -78,17 +81,23 @@ export function PaceCataloguePicker({
           {visiblePaceNumbers.map((paceNumber) => {
             const isAvailable = available.has(paceNumber);
             const isSelected = selected.has(paceNumber);
+            const spares = isAvailable ? (extraCounts?.get(paceNumber) ?? 0) : 0;
             const statusLabel = isSelected
               ? isAvailable
-                ? 'Selected'
+                ? spares > 0
+                  ? 'From extras'
+                  : 'Selected'
                 : 'Selected · unavailable'
               : isAvailable
-                ? null
+                ? spares > 0
+                  ? `${String(spares)} in extras`
+                  : null
                 : 'Unavailable';
 
             return (
               <label
                 className="pace-catalogue-picker__chip"
+                data-extra={spares > 0 || undefined}
                 data-selected={isSelected || undefined}
                 data-unavailable={!isAvailable || undefined}
                 key={paceNumber}

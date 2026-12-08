@@ -289,6 +289,51 @@ export const bulkPaceInventoryOrderInput = studentPaceNumbersInput;
 
 export const currentStudentPaceSupplyInput = studentPaceNumbersInput;
 
+const catalogPaceNumber = z.number().int().min(1001).max(1144);
+
+function hasDuplicates(values: readonly number[]): boolean {
+  return new Set(values).size !== values.length;
+}
+
+/** Adds `quantity` spares of each PACE number for one subject. */
+export const addPaceExtrasInput = z
+  .object({
+    subjectId: z.string().trim().min(1),
+    paceNumbers: z.array(catalogPaceNumber).min(1),
+    quantity: z.number().int().min(1).max(100),
+  })
+  .refine(({ paceNumbers }) => !hasDuplicates(paceNumbers), {
+    message: 'paceNumbers must not contain duplicates',
+    path: ['paceNumbers'],
+  });
+
+/** Sets the spare count for one PACE; zero clears it. */
+export const setPaceExtraQuantityInput = z.object({
+  subjectId: z.string().trim().min(1),
+  paceNumber: catalogPaceNumber,
+  quantity: z.number().int().min(0).max(999),
+});
+
+/** Takes `extrasPaceNumbers` from spare stock and orders `orderPaceNumbers`, in one step. */
+export const orderWithExtrasInput = z
+  .object({
+    studentId: z.string().trim().min(1),
+    subjectId: z.string().trim().min(1),
+    extrasPaceNumbers: z.array(catalogPaceNumber).default([]),
+    orderPaceNumbers: z.array(catalogPaceNumber).default([]),
+  })
+  .superRefine(({ extrasPaceNumbers, orderPaceNumbers }, ctx) => {
+    const all = [...extrasPaceNumbers, ...orderPaceNumbers];
+    if (all.length === 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'choose at least one PACE' });
+    } else if (hasDuplicates(all)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'a PACE can be taken from extras or ordered, not both or twice',
+      });
+    }
+  });
+
 export const deleteDiagnosticResultInput = z.object({
   diagnosticId: z.string().trim().min(1),
 });

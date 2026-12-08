@@ -76,7 +76,7 @@ interface SupplyRow {
   studentId: string;
   subjectId: string;
   paceNumber: number;
-  source: 'CurrentStock' | 'DeliveredOrder';
+  source: 'CurrentStock' | 'DeliveredOrder' | 'Extras';
   createdById: string;
   createdAt: Date;
   updatedAt: Date;
@@ -147,7 +147,21 @@ interface AssignmentUpdateArgs {
   data: { currentPaceNumber: number };
 }
 
+interface ExtraRow {
+  subjectId: string;
+  paceNumber: number;
+  quantity: number;
+  updatedById: string;
+  updatedAt: Date;
+}
+
 interface FakeDb {
+  paceExtraStock: {
+    findMany: ReturnType<typeof vi.fn>;
+    upsert: ReturnType<typeof vi.fn>;
+    updateMany: ReturnType<typeof vi.fn>;
+  };
+  subject: { findFirst: ReturnType<typeof vi.fn>; findMany: ReturnType<typeof vi.fn> };
   $enc: { decrypt: ReturnType<typeof vi.fn> };
   $transaction: ReturnType<typeof vi.fn>;
   $executeRaw: ReturnType<typeof vi.fn>;
@@ -276,6 +290,7 @@ function makeFakeDb(studentFixtures: StudentRow[] = defaultStudents) {
   const orders: OrderRow[] = [];
   const diagnostics: DiagnosticRow[] = [];
   const supply: SupplyRow[] = [];
+  const extras: ExtraRow[] = [];
   const rlsState = { depth: 0 };
   const auditInsideRls: boolean[] = [];
   const transaction = vi.fn<(callback: (tx: FakeDb) => Promise<unknown>) => Promise<unknown>>();
@@ -285,7 +300,86 @@ function makeFakeDb(studentFixtures: StudentRow[] = defaultStudents) {
       .find((student) => student.id === studentId)
       ?.subjects.find((assignment) => assignment.subjectId === subjectId) ?? null;
 
+  const subjects = () => [
+    ...new Map(
+      students.flatMap((student) =>
+        student.subjects.map((assignment) => [assignment.subject.id, assignment.subject] as const),
+      ),
+    ).values(),
+  ];
+  const findExtra = (subjectId: string, paceNumber: number) =>
+    extras.find((row) => row.subjectId === subjectId && row.paceNumber === paceNumber);
+
   const db: FakeDb = {
+    subject: {
+      findFirst: vi.fn(
+        ({ where }: { where: { id: string; active: true; code: { in: string[] } } }) =>
+          Promise.resolve(
+            subjects().find(
+              (subject) =>
+                subject.id === where.id && subject.active && where.code.in.includes(subject.code),
+            ) ?? null,
+          ),
+      ),
+      findMany: vi.fn(({ where }: { where: { code: { in: string[] } } }) =>
+        Promise.resolve(
+          subjects()
+            .filter((subject) => subject.active && where.code.in.includes(subject.code))
+            .map(({ id, code, name }) => ({ id, code, name })),
+        ),
+      ),
+    },
+    paceExtraStock: {
+      findMany: vi.fn(() =>
+        Promise.resolve(
+          extras
+            .filter((row) => row.quantity > 0)
+            .sort((left, right) => left.paceNumber - right.paceNumber)
+            .map(({ subjectId, paceNumber, quantity, updatedAt }) => ({
+              subjectId,
+              paceNumber,
+              quantity,
+              updatedAt,
+            })),
+        ),
+      ),
+      upsert: vi.fn(
+        ({
+          where: { subjectId_paceNumber: key },
+          create,
+          update,
+        }: {
+          where: { subjectId_paceNumber: { subjectId: string; paceNumber: number } };
+          create: Omit<ExtraRow, 'updatedAt'>;
+          update: { quantity: number | { increment: number }; updatedById: string };
+        }) => {
+          const existing = findExtra(key.subjectId, key.paceNumber);
+          if (!existing) {
+            const row = { ...create, updatedAt: new Date() };
+            extras.push(row);
+            return Promise.resolve(row);
+          }
+          existing.quantity =
+            typeof update.quantity === 'number'
+              ? update.quantity
+              : existing.quantity + update.quantity.increment;
+          existing.updatedById = update.updatedById;
+          return Promise.resolve(existing);
+        },
+      ),
+      updateMany: vi.fn(
+        ({
+          where,
+        }: {
+          where: { subjectId: string; paceNumber: number; quantity: { gt: number } };
+        }) => {
+          const row = findExtra(where.subjectId, where.paceNumber);
+          if (!row || row.quantity <= where.quantity.gt) return Promise.resolve({ count: 0 });
+          row.quantity -= 1;
+          return Promise.resolve({ count: 1 });
+        },
+      ),
+    },
     $enc: {
       decrypt: vi.fn((value: string) => value.replace(/^enc:/, '')),
     },
@@ -705,18 +799,20 @@ function makeFakeDb(studentFixtures: StudentRow[] = defaultStudents) {
     rlsState.depth += 1;
     const orderSnapshot = orders.map((order) => ({ ...order }));
     const supplySnapshot = supply.map((row) => ({ ...row }));
+    const extrasSnapshot = extras.map((row) => ({ ...row }));
     try {
       return await callback(db);
     } catch (error) {
       orders.splice(0, orders.length, ...orderSnapshot);
       supply.splice(0, supply.length, ...supplySnapshot);
+      extras.splice(0, extras.length, ...extrasSnapshot);
       throw error;
     } finally {
       rlsState.depth -= 1;
     }
   });
 
-  return { auditInsideRls, db, diagnostics, orders, rlsState, students, supply };
+  return { auditInsideRls, db, diagnostics, extras, orders, rlsState, students, supply };
 }
 
 function callArgs(mock: ReturnType<typeof vi.fn>, index = -1): unknown {
@@ -2240,5 +2336,143 @@ describe('academic inventory router', () => {
         remainingPaceCount: 1,
       },
     ]);
+  });
+});
+
+describe('academicInventory extras stock', () => {
+  it('keeps extras Head-only', async () => {
+    const { caller, withRls } = makeCaller(SUPERVISOR);
+
+    await expectCode(caller.academicInventory.extrasStock(), 'FORBIDDEN');
+    await expectCode(
+      caller.academicInventory.addExtras({
+        subjectId: SUBJECT_ID,
+        paceNumbers: [1013],
+        quantity: 1,
+      }),
+      'FORBIDDEN',
+    );
+    expect(withRls).not.toHaveBeenCalled();
+  });
+
+  it('adds spares, increments repeat adds and lists only stock above zero', async () => {
+    const { caller } = makeCaller(HEAD);
+
+    await caller.academicInventory.addExtras({
+      subjectId: SUBJECT_ID,
+      paceNumbers: [1013, 1014],
+      quantity: 2,
+    });
+    await caller.academicInventory.addExtras({
+      subjectId: SUBJECT_ID,
+      paceNumbers: [1013],
+      quantity: 1,
+    });
+    await caller.academicInventory.setExtraQuantity({
+      subjectId: SUBJECT_ID,
+      paceNumber: 1014,
+      quantity: 0,
+    });
+
+    const stock = await caller.academicInventory.extrasStock();
+    expect(stock.subjects).toEqual([{ id: SUBJECT_ID, code: 'ENG', name: 'English' }]);
+    expect(stock.rows).toMatchObject([{ subjectId: SUBJECT_ID, paceNumber: 1013, quantity: 3 }]);
+  });
+
+  it('rejects extras for a subject outside the ACE catalogue', async () => {
+    const { caller, extras } = makeCaller(HEAD);
+
+    await expectCode(
+      caller.academicInventory.addExtras({
+        subjectId: 'subject_art',
+        paceNumbers: [1013],
+        quantity: 1,
+      }),
+      'BAD_REQUEST',
+    );
+    expect(extras).toEqual([]);
+  });
+
+  it('takes picked PACEs from extras, orders the rest and decrements stock', async () => {
+    const { caller, extras, orders, supply } = makeCaller(HEAD);
+    await caller.academicInventory.addExtras({
+      subjectId: SUBJECT_ID,
+      paceNumbers: [1012, 1013],
+      quantity: 1,
+    });
+
+    const result = await caller.academicInventory.orderWithExtras({
+      studentId: STUDENT_ID,
+      subjectId: SUBJECT_ID,
+      extrasPaceNumbers: [1012, 1013],
+      orderPaceNumbers: [1014],
+    });
+
+    expect(result).toEqual({ fromExtras: 2, ordered: 1 });
+    expect(extras.map((row) => [row.paceNumber, row.quantity])).toEqual([
+      [1012, 0],
+      [1013, 0],
+    ]);
+    expect(supply.map((row) => [row.paceNumber, row.source])).toEqual([
+      [1012, 'Extras'],
+      [1013, 'Extras'],
+    ]);
+    expect(orders.map((row) => row.paceNumber)).toEqual([1014]);
+  });
+
+  it('writes nothing when a picked spare has run out', async () => {
+    const { caller, extras, orders, supply } = makeCaller(HEAD);
+    await caller.academicInventory.addExtras({
+      subjectId: SUBJECT_ID,
+      paceNumbers: [1012],
+      quantity: 1,
+    });
+
+    await expectCode(
+      caller.academicInventory.orderWithExtras({
+        studentId: STUDENT_ID,
+        subjectId: SUBJECT_ID,
+        extrasPaceNumbers: [1012, 1013],
+        orderPaceNumbers: [1014],
+      }),
+      'CONFLICT',
+    );
+    expect(extras.map((row) => row.quantity)).toEqual([1]);
+    expect(supply).toEqual([]);
+    expect(orders).toEqual([]);
+  });
+
+  it('refuses a PACE the student already has or has on order', async () => {
+    const { caller, extras } = makeCaller(HEAD);
+    await caller.academicInventory.addExtras({
+      subjectId: SUBJECT_ID,
+      paceNumbers: [1013],
+      quantity: 1,
+    });
+    await createOrder(caller, { paceNumber: 1013 });
+
+    await expectCode(
+      caller.academicInventory.orderWithExtras({
+        studentId: STUDENT_ID,
+        subjectId: SUBJECT_ID,
+        extrasPaceNumbers: [1013],
+      }),
+      'BAD_REQUEST',
+    );
+    expect(extras.map((row) => row.quantity)).toEqual([1]);
+  });
+
+  it('rejects a PACE taken from extras and ordered in the same request', async () => {
+    const { caller } = makeCaller(HEAD);
+
+    await expectCode(
+      caller.academicInventory.orderWithExtras({
+        studentId: STUDENT_ID,
+        subjectId: SUBJECT_ID,
+        extrasPaceNumbers: [1013],
+        orderPaceNumbers: [1013],
+      }),
+      'BAD_REQUEST',
+    );
   });
 });

@@ -77,7 +77,7 @@ test('the PACE Inventory client supports bulk supply, tracked orders, status cha
 
   assert.match(clientSource, /PaceCataloguePicker/);
   assert.match(clientSource, /api\.academicInventory\.addCurrentSupply\.useMutation/);
-  assert.match(clientSource, /api\.academicInventory\.createOrders\.useMutation/);
+  assert.match(clientSource, /api\.academicInventory\.orderWithExtras\.useMutation/);
   assert.match(ordersSource, /api\.academicInventory\.updateOrderStatus\.useMutation/);
   assert.match(clientSource, /api\.academicInventory\.recordDiagnostic\.useMutation/);
   assert.match(clientSource, /api\.academicInventory\.deleteDiagnostic\.useMutation/);
@@ -86,7 +86,7 @@ test('the PACE Inventory client supports bulk supply, tracked orders, status cha
   assert.match(clientSource, /ConfirmationDialog/);
   assert.match(
     clientSource,
-    /const isBulkMutationPending = addCurrentSupply\.isPending \|\| createOrders\.isPending/,
+    /const isBulkMutationPending = addCurrentSupply\.isPending \|\| orderWithExtras\.isPending/,
   );
   assert.match(clientSource, /availablePacesAhead\(/);
   assert.match(clientSource, /availableFutureSupply\.map\(/);
@@ -96,7 +96,7 @@ test('the PACE Inventory client supports bulk supply, tracked orders, status cha
     clientSource,
     /disabled=\{!assignment \|\| !hasSelection \|\| isBulkMutationPending\}/,
   );
-  assert.match(clientSource, /PACE orders created\./);
+  assert.match(clientSource, /taken from extras\./);
   assert.match(clientSource, /PaceInventoryOrders/);
   assert.match(ordersSource, /api\.academicInventory\.markOrdersInTransit\.useMutation/);
   assert.match(ordersSource, /api\.academicInventory\.markOrdersDelivered\.useMutation/);
@@ -109,6 +109,7 @@ test('the PACE Inventory client supports bulk supply, tracked orders, status cha
   assert.match(tabsSource, /Planner/);
   assert.match(tabsSource, /Orders/);
   assert.match(tabsSource, /Diagnostics/);
+  assert.match(tabsSource, /Extras/);
   assert.match(orderListSource, /nextStatus === 'InTransit'/);
   assert.match(orderListSource, /order\.status === 'Ordered'/);
   assert.match(orderListSource, /Select visible orders/);
