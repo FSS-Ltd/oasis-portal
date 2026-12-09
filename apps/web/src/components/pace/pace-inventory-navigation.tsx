@@ -9,6 +9,7 @@ export const inventoryTabs = [
   { id: 'attention', label: 'Needs attention' },
   { id: 'planner', label: 'Planner' },
   { id: 'orders', label: 'Orders' },
+  { id: 'extras', label: 'Extras' },
   { id: 'diagnostics', label: 'Diagnostics' },
 ] as const;
 
@@ -17,10 +18,12 @@ export type InventoryTab = (typeof inventoryTabs)[number]['id'];
 export function PaceInventoryTabs({
   activeTab,
   attentionCount,
+  extrasCount = 0,
   onChange,
 }: {
   activeTab: InventoryTab;
   attentionCount: number;
+  extrasCount?: number;
   onChange: (tab: InventoryTab) => void;
 }) {
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>): void {
@@ -64,6 +67,7 @@ export function PaceInventoryTabs({
         >
           {tab.label}
           {tab.id === 'attention' ? ` (${String(attentionCount)})` : ''}
+          {tab.id === 'extras' && extrasCount > 0 ? ` (${String(extrasCount)})` : ''}
         </button>
       ))}
     </div>

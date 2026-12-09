@@ -636,28 +636,34 @@ Purpose: owns `academicInventory.*` in [academicInventoryRouter](../../apps/api/
 
 uses / depends_on: `INF-auth`, `INF-db`; shared domains and services must be verified at imports. used_by: `appRouter.academicInventory` [root](../../apps/api/src/router.ts).
 
-Client consumers: [pace-gap-plan-panel.tsx](../../apps/web/src/components/pace/pace-gap-plan-panel.tsx), [pace-inventory-orders.tsx](../../apps/web/src/components/pace/pace-inventory-orders.tsx), [pace-inventory-client.tsx](../../apps/web/src/components/pace/pace-inventory-client.tsx), [staff-academic-inventory-screen.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-screen.tsx), [staff-academic-inventory-history.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-history.tsx), [staff-academic-inventory-order-list.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-order-list.tsx), [staff-academic-gap-plan.tsx](../../apps/mobile/src/components/staff/staff-academic-gap-plan.tsx)
+Client consumers: [pace-gap-plan-panel.tsx](../../apps/web/src/components/pace/pace-gap-plan-panel.tsx), [pace-inventory-orders.tsx](../../apps/web/src/components/pace/pace-inventory-orders.tsx), [pace-inventory-client.tsx](../../apps/web/src/components/pace/pace-inventory-client.tsx), [pace-inventory-extras.tsx](../../apps/web/src/components/pace/pace-inventory-extras.tsx) (Extras tab), [pace-inventory-order-modal.tsx](../../apps/web/src/components/pace/pace-inventory-order-modal.tsx) (takes spares before ordering), [staff-academic-inventory-screen.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-screen.tsx), [staff-academic-inventory-history.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-history.tsx), [staff-academic-inventory-order-list.tsx](../../apps/mobile/src/components/staff/staff-academic-inventory-order-list.tsx), [staff-academic-gap-plan.tsx](../../apps/mobile/src/components/staff/staff-academic-gap-plan.tsx)
 
-Tests: [academicInventory.router.test.ts](../../apps/api/src/__tests__/academicInventory.router.test.ts)
+Tests: [academicInventory.router.test.ts](../../apps/api/src/__tests__/academicInventory.router.test.ts), [pace-order-modal.test.mjs](../../apps/web/tests/pace-order-modal.test.mjs), [pace-extras-utils.test.ts](../../apps/web/tests/pace-extras-utils.test.ts)
 
-| Stable subfeature ID                          | Canonical symbol and entry                                                                                                 | Status  |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `API-academicInventory.summary`               | `academicInventoryRouter.summary` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)               | partial |
-| `API-academicInventory.ordersForStudent`      | `academicInventoryRouter.ordersForStudent` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial |
-| `API-academicInventory.diagnosticsHistory`    | `academicInventoryRouter.diagnosticsHistory` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)    | partial |
-| `API-academicInventory.gapPlansForAssignment` | `academicInventoryRouter.gapPlansForAssignment` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts) | partial |
-| `API-academicInventory.createGapPlan`         | `academicInventoryRouter.createGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial |
-| `API-academicInventory.updateGapPlan`         | `academicInventoryRouter.updateGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial |
-| `API-academicInventory.cancelGapPlan`         | `academicInventoryRouter.cancelGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial |
-| `API-academicInventory.reviewGapPlan`         | `academicInventoryRouter.reviewGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial |
-| `API-academicInventory.createOrder`           | `academicInventoryRouter.createOrder` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)           | partial |
-| `API-academicInventory.addCurrentSupply`      | `academicInventoryRouter.addCurrentSupply` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial |
-| `API-academicInventory.createOrders`          | `academicInventoryRouter.createOrders` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)          | partial |
-| `API-academicInventory.updateOrderStatus`     | `academicInventoryRouter.updateOrderStatus` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)     | partial |
-| `API-academicInventory.markOrdersInTransit`   | `academicInventoryRouter.markOrdersInTransit` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)   | partial |
-| `API-academicInventory.markOrdersDelivered`   | `academicInventoryRouter.markOrdersDelivered` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)   | partial |
-| `API-academicInventory.recordDiagnostic`      | `academicInventoryRouter.recordDiagnostic` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial |
-| `API-academicInventory.deleteDiagnostic`      | `academicInventoryRouter.deleteDiagnostic` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial |
+Extras stock (Head-only, [design](../pace-extras-stock-design.md)): `PaceExtraStock` holds spare PACEs per subject and PACE number. `orderWithExtras` decrements a spare (guarded by `quantity > 0`), writes `StudentPaceSupply` with source `Extras`, and orders the rest in one serializable transaction. Mobile inventory does not read extras yet.
+
+| Stable subfeature ID                          | Canonical symbol and entry                                                                                                 | Status      |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| `API-academicInventory.summary`               | `academicInventoryRouter.summary` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)               | partial     |
+| `API-academicInventory.ordersForStudent`      | `academicInventoryRouter.ordersForStudent` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial     |
+| `API-academicInventory.diagnosticsHistory`    | `academicInventoryRouter.diagnosticsHistory` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)    | partial     |
+| `API-academicInventory.gapPlansForAssignment` | `academicInventoryRouter.gapPlansForAssignment` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts) | partial     |
+| `API-academicInventory.createGapPlan`         | `academicInventoryRouter.createGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial     |
+| `API-academicInventory.updateGapPlan`         | `academicInventoryRouter.updateGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial     |
+| `API-academicInventory.cancelGapPlan`         | `academicInventoryRouter.cancelGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial     |
+| `API-academicInventory.reviewGapPlan`         | `academicInventoryRouter.reviewGapPlan` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)         | partial     |
+| `API-academicInventory.createOrder`           | `academicInventoryRouter.createOrder` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)           | partial     |
+| `API-academicInventory.addCurrentSupply`      | `academicInventoryRouter.addCurrentSupply` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial     |
+| `API-academicInventory.createOrders`          | `academicInventoryRouter.createOrders` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)          | partial     |
+| `API-academicInventory.updateOrderStatus`     | `academicInventoryRouter.updateOrderStatus` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)     | partial     |
+| `API-academicInventory.markOrdersInTransit`   | `academicInventoryRouter.markOrdersInTransit` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)   | partial     |
+| `API-academicInventory.markOrdersDelivered`   | `academicInventoryRouter.markOrdersDelivered` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)   | partial     |
+| `API-academicInventory.recordDiagnostic`      | `academicInventoryRouter.recordDiagnostic` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial     |
+| `API-academicInventory.deleteDiagnostic`      | `academicInventoryRouter.deleteDiagnostic` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | partial     |
+| `API-academicInventory.extrasStock`           | `academicInventoryRouter.extrasStock` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)           | implemented |
+| `API-academicInventory.addExtras`             | `academicInventoryRouter.addExtras` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)             | implemented |
+| `API-academicInventory.setExtraQuantity`      | `academicInventoryRouter.setExtraQuantity` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)      | implemented |
+| `API-academicInventory.orderWithExtras`       | `academicInventoryRouter.orderWithExtras` in [academicInventory.ts](../../apps/api/src/routers/academicInventory.ts)       | implemented |
 
 ## API-personalTask
 

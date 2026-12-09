@@ -101,6 +101,7 @@ enum PaceGapPlanStatus {
 enum StudentPaceSupplySource {
   CurrentStock
   DeliveredOrder
+  Extras
 }
 
 enum TimetableRegistrationLevel {
@@ -273,6 +274,7 @@ model User {
   faithCornerCommentsReviewed      FaithCornerComment[]             @relation("FaithCornerCommentsReviewed")
   studentNotificationsCreated      StudentNotification[]            @relation("StudentNotificationsCreated")
   paceInventoryOrdersCreated       PaceInventoryOrder[]             @relation("PaceInventoryOrdersCreated")
+  paceExtraStockUpdated            PaceExtraStock[]                 @relation("PaceExtraStockUpdated")
   studentPaceSupplyCreated         StudentPaceSupply[]              @relation("StudentPaceSupplyCreated")
   diagnosticResultsRecorded        DiagnosticResult[]               @relation("DiagnosticResultsRecorded")
   diagnosticResultsDeleted         DiagnosticResult[]               @relation("DiagnosticResultsDeleted")
@@ -864,6 +866,7 @@ model Subject {
   advancementApprovals PaceAdvancementApproval[]
   paceInventoryOrders  PaceInventoryOrder[]
   paceSupply           StudentPaceSupply[]
+  paceExtraStock       PaceExtraStock[]
   diagnosticResults    DiagnosticResult[]
   paceGapPlans         PaceGapPlan[]
   timetableEntries     StudentTimetableEntry[]
@@ -1168,6 +1171,23 @@ model StudentPaceSupply {
   createdBy User    @relation("StudentPaceSupplyCreated", fields: [createdById], references: [id])
 
   @@unique([studentId, subjectId, paceNumber])
+}
+
+/// Spare PACEs held by the school. Database constraints keep paceNumber in 1001–1144 and quantity >= 0.
+model PaceExtraStock {
+  id          String   @id @default(cuid())
+  subjectId   String
+  paceNumber  Int
+  quantity    Int      @default(0)
+  updatedById String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  subject   Subject @relation(fields: [subjectId], references: [id])
+  updatedBy User    @relation("PaceExtraStockUpdated", fields: [updatedById], references: [id])
+
+  @@unique([subjectId, paceNumber])
+  @@index([updatedById])
 }
 
 model DiagnosticResult {

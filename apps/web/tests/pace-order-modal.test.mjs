@@ -65,7 +65,7 @@ const subjects = [
   },
 ];
 
-function mountModal(onSubmit) {
+function mountModal(onSubmit, choices = subjects) {
   const { PaceInventoryOrderModal, PartialOrderError } = loadModal();
   let renderer;
   act(() => {
@@ -75,7 +75,7 @@ function mountModal(onSubmit) {
         onSubmit,
         pending: false,
         studentName: 'Ada Example',
-        subjects,
+        subjects: choices,
       }),
     );
   });
@@ -125,8 +125,8 @@ test('every subject with picks is ordered in one submit and the footer says so',
   await act(async () => ui.form().onSubmit({ preventDefault() {} }));
   assert.deepEqual(plain(calls), [
     [
-      { subjectId: 'maths', paceNumbers: [1011, 1012] },
-      { subjectId: 'english', paceNumbers: [1021] },
+      { subjectId: 'maths', extrasPaceNumbers: [], paceNumbers: [1011, 1012] },
+      { subjectId: 'english', extrasPaceNumbers: [], paceNumbers: [1021] },
     ],
   ]);
 });
@@ -163,4 +163,28 @@ test('after a partial failure only the failed subject keeps its picks', async ()
   assert.ok(ui.errors().some((message) => /English could not be ordered/.test(message)));
   choose(ui, 'maths');
   assert.deepEqual(plain(ui.picker().selectedPaceNumbers), []);
+});
+
+test('picks held in extras are taken from stock and the rest are ordered', async () => {
+  const calls = [];
+  const withExtras = [
+    { ...subjects[0], extraCounts: new Map([[1011, 2]]) },
+    { ...subjects[1], extraCounts: new Map([[1021, 1]]) },
+  ];
+  const ui = mountModal(async (orders) => {
+    calls.push(orders);
+  }, withExtras);
+  assert.equal(ui.picker().extraCounts.get(1011), 2);
+  pick(ui, [1011, 1012]);
+  assert.equal(ui.submitButton().children.at(-1), 'Take 1 from extras, order 1');
+  choose(ui, 'english');
+  pick(ui, [1021]);
+  assert.equal(ui.submitButton().children.at(-1), 'Take 2 from extras, order 1 for 2 subjects');
+  await act(async () => ui.form().onSubmit({ preventDefault() {} }));
+  assert.deepEqual(plain(calls), [
+    [
+      { subjectId: 'maths', extrasPaceNumbers: [1011], paceNumbers: [1012] },
+      { subjectId: 'english', extrasPaceNumbers: [1021], paceNumbers: [] },
+    ],
+  ]);
 });

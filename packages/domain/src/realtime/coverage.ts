@@ -464,6 +464,12 @@ export const REALTIME_MODEL_COVERAGE = {
     audience: 'excluded',
     exclusion: 'Every note edit also updates its BehaviourEntry in the same transaction.',
   },
+  PaceExtraStock: {
+    areas: [],
+    audience: 'excluded',
+    exclusion:
+      'Head-only spare stock. Taking a spare writes StudentPaceSupply in the same transaction, which notifies inventory views; direct stock edits refresh the editing page.',
+  },
   ChildNote: { areas: ['childNotes', 'childLog', 'staffHome', 'report'], audience: 'notes' },
   MeritLedger: {
     areas: [

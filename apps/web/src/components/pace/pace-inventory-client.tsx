@@ -26,6 +26,8 @@ import {
   PaceInventoryTabs,
   type InventoryTab,
 } from './pace-inventory-navigation';
+import { extraCountsBySubject } from './pace-extras-utils';
+import { PaceInventoryExtras } from './pace-inventory-extras';
 import { PaceInventoryOrders } from './pace-inventory-orders';
 import {
   PaceInventoryOrderModal,
@@ -83,6 +85,15 @@ function paceLabel(paceNumber: number): string {
 
 function formatPaceCount(count: number): string {
   return `${String(count)} ${count === 1 ? 'PACE' : 'PACEs'}`;
+}
+
+function extrasOrderMessage(fromExtras: number, ordered: number): string {
+  return [
+    fromExtras > 0 ? `${formatPaceCount(fromExtras)} taken from extras.` : '',
+    ordered > 0 ? `${formatPaceCount(ordered)} ordered.` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
 }
 
 function groupAlertsByStudent(alerts: readonly InventoryAlert[]) {
@@ -149,6 +160,12 @@ export function PaceInventoryClient() {
     { enabled: activeTab === 'diagnostics' && diagnosticTab === 'results', retry: false },
   );
 
+  const extrasQuery = api.academicInventory.extrasStock.useQuery(undefined, { retry: false });
+  const extraCounts = extraCountsBySubject(extrasQuery.data?.rows ?? []);
+  const extrasTotal = (extrasQuery.data?.rows ?? []).reduce(
+    (total, row) => total + row.quantity,
+    0,
+  );
   const summary = summaryQuery.data;
   const students = summary?.students ?? [];
   const student = selectedStudent(students, studentId);
@@ -171,6 +188,7 @@ export function PaceInventoryClient() {
               subjectLabel: formatAssignment(alertAssignment),
               currentPaceNumber: alert.currentPaceNumber,
               availablePaceNumbers: availableOrderPaces(summary, alert.studentId, alert.subjectId),
+              extraCounts: extraCounts.get(alert.subjectId),
             },
           ]
         : [];
@@ -242,6 +260,7 @@ export function PaceInventoryClient() {
       utils.academicInventory.summary.invalidate(),
       utils.academicInventory.ordersForStudent.invalidate(),
       utils.academicInventory.diagnosticsHistory.invalidate(),
+      utils.academicInventory.extrasStock.invalidate(),
       utils.pace.forStudent.invalidate(),
       utils.pace.roster.invalidate(),
       utils.student.dashboard.invalidate(),
@@ -258,17 +277,9 @@ export function PaceInventoryClient() {
       showErrorToast(error, 'Current PACE supply could not be updated.');
     },
   });
-  const createOrders = api.academicInventory.createOrders.useMutation({
-    async onSuccess(_, input) {
-      showSuccessToast(
-        input.paceNumbers.length === 1
-          ? '1 PACE order created.'
-          : `${String(input.paceNumbers.length)} PACE orders created.`,
-      );
-      await invalidateInventory();
-    },
+  const orderWithExtras = api.academicInventory.orderWithExtras.useMutation({
     onError(error) {
-      showErrorToast(error, 'PACE orders could not be created.');
+      showErrorToast(error, 'PACEs could not be ordered.');
     },
   });
   const recordDiagnostic = api.academicInventory.recordDiagnostic.useMutation({
@@ -291,7 +302,8 @@ export function PaceInventoryClient() {
       showErrorToast(error, 'Diagnostic result could not be deleted.');
     },
   });
-  const isBulkMutationPending = addCurrentSupply.isPending || createOrders.isPending;
+  const isBulkMutationPending = addCurrentSupply.isPending || orderWithExtras.isPending;
+  const plannerExtraCounts = extraCounts.get(selectedSubjectId);
 
   function chooseStudent(value: string): void {
     setStudentId(value);
@@ -315,15 +327,27 @@ export function PaceInventoryClient() {
 
   function createSelectedOrders(): void {
     if (!student || !assignment || !hasSelection || isBulkMutationPending) return;
-    createOrders.mutate(
+    // Spare-backed picks are taken from extras rather than ordered again.
+    const extrasPaceNumbers = selectedPaceNumbers.filter(
+      (paceNumber) => (plannerExtraCounts?.get(paceNumber) ?? 0) > 0,
+    );
+    orderWithExtras.mutate(
       {
         studentId: student.id,
         subjectId: assignment.subjectId,
-        paceNumbers: selectedPaceNumbers,
+        extrasPaceNumbers,
+        orderPaceNumbers: selectedPaceNumbers.filter(
+          (paceNumber) => !extrasPaceNumbers.includes(paceNumber),
+        ),
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           setPaceSelection((current) => ({ ...current, paceNumbers: [] }));
+          showSuccessToast(extrasOrderMessage(result.fromExtras, result.ordered));
+          void invalidateInventory();
+        },
+        onError: () => {
+          void invalidateInventory();
         },
       },
     );
@@ -335,10 +359,10 @@ export function PaceInventoryClient() {
   }
 
   async function submitQuickOrder(orders: PaceInventoryOrderRequest[]): Promise<void> {
-    if (!quickOrderTarget || createOrders.isPending) return;
+    if (!quickOrderTarget || orderWithExtras.isPending) return;
     const studentId = quickOrderTarget.studentId;
     // Check every subject before writing anything, so a stale pick fails the whole request.
-    for (const { subjectId, paceNumbers } of orders) {
+    for (const { subjectId, paceNumbers, extrasPaceNumbers } of orders) {
       const assignment = quickOrderStudent?.subjects.find((row) => row.subjectId === subjectId);
       const alert = quickOrderStudentAlerts.find((row) => row.subjectId === subjectId);
       if (!assignment || !alert) {
@@ -347,18 +371,31 @@ export function PaceInventoryClient() {
         );
       }
       const orderable = availableOrderPaces(summary, studentId, subjectId);
-      if (paceNumbers.some((paceNumber) => !orderable.includes(paceNumber))) {
+      if (
+        [...paceNumbers, ...extrasPaceNumbers].some((paceNumber) => !orderable.includes(paceNumber))
+      ) {
         throw new Error(
           `One or more selected PACEs for ${formatAssignment(assignment)} are no longer available. Refresh your selection.`,
         );
       }
     }
     const completed: string[] = [];
-    for (const { subjectId, paceNumbers } of orders) {
+    let fromExtras = 0;
+    let ordered = 0;
+    for (const { subjectId, paceNumbers, extrasPaceNumbers } of orders) {
       try {
-        await createOrders.mutateAsync({ studentId, subjectId, paceNumbers });
+        const result = await orderWithExtras.mutateAsync({
+          studentId,
+          subjectId,
+          extrasPaceNumbers,
+          orderPaceNumbers: paceNumbers,
+        });
+        fromExtras += result.fromExtras;
+        ordered += result.ordered;
         completed.push(subjectId);
       } catch (error) {
+        // Refresh either way: stock or supply may have changed under this request.
+        await invalidateInventory();
         if (completed.length === 0) throw error;
         const label = formatAssignment(
           quickOrderStudent?.subjects.find((row) => row.subjectId === subjectId) ?? null,
@@ -369,6 +406,8 @@ export function PaceInventoryClient() {
         );
       }
     }
+    await invalidateInventory();
+    showSuccessToast(extrasOrderMessage(fromExtras, ordered));
     closeQuickOrder();
   }
 
@@ -571,6 +610,7 @@ export function PaceInventoryClient() {
       <PaceInventoryTabs
         activeTab={activeTab}
         attentionCount={groupedAlerts.length}
+        extrasCount={extrasTotal}
         onChange={setActiveTab}
       />
       <div
@@ -793,6 +833,7 @@ export function PaceInventoryClient() {
                 {assignment ? (
                   <PaceCataloguePicker
                     availablePaceNumbers={availablePaceNumbers}
+                    extraCounts={plannerExtraCounts}
                     currentPaceNumber={assignment.currentPaceNumber}
                     disabled={isBulkMutationPending}
                     onChange={(paceNumbers) => {
@@ -817,7 +858,7 @@ export function PaceInventoryClient() {
                   <Button
                     disabled={!assignment || !hasSelection || isBulkMutationPending}
                     onClick={createSelectedOrders}
-                    pending={createOrders.isPending}
+                    pending={orderWithExtras.isPending}
                     type="button"
                     variant="secondary"
                   >
@@ -833,6 +874,21 @@ export function PaceInventoryClient() {
           </>
         )}
       </div>
+
+      {activeTab === 'extras' ? (
+        <div
+          aria-labelledby="pace-inventory-tab-extras"
+          id="pace-inventory-panel-extras"
+          role="tabpanel"
+        >
+          <PaceInventoryExtras
+            error={extrasQuery.error}
+            onChanged={invalidateInventory}
+            rows={extrasQuery.data?.rows ?? []}
+            subjects={extrasQuery.data?.subjects ?? []}
+          />
+        </div>
+      ) : null}
 
       {activeTab === 'orders' ? (
         <div
@@ -1032,7 +1088,7 @@ export function PaceInventoryClient() {
         <PaceInventoryOrderModal
           onClose={closeQuickOrder}
           onSubmit={submitQuickOrder}
-          pending={createOrders.isPending}
+          pending={orderWithExtras.isPending}
           studentName={quickOrderStudent?.fullName ?? 'Student unavailable'}
           subjects={quickOrderSubjects}
         />

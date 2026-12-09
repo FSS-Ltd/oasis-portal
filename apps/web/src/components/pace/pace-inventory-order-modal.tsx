@@ -12,11 +12,16 @@ export interface PaceInventoryOrderSubjectChoice {
   subjectLabel: string;
   currentPaceNumber: number;
   availablePaceNumbers: readonly number[];
+  /** Spare copies in extras stock for this subject, by PACE number. */
+  extraCounts?: ReadonlyMap<number, number> | undefined;
 }
 
 export interface PaceInventoryOrderRequest {
   subjectId: string;
+  /** PACEs to order from A.C.E. */
   paceNumbers: number[];
+  /** PACEs to take from extras stock instead of ordering. */
+  extrasPaceNumbers: number[];
 }
 
 /** Thrown when some subjects were ordered before one failed, so the modal keeps only the rest. */
@@ -37,6 +42,30 @@ function subjectOptionLabel(
   return selectedCount > 0
     ? `${choice.subjectLabel} (${String(selectedCount)} selected)`
     : choice.subjectLabel;
+}
+
+function plural(count: number, noun: string): string {
+  return `${String(count)} ${noun}${count === 1 ? '' : 's'}`;
+}
+
+/** Spare-backed picks come from extras; everything else is ordered. */
+function splitPicks(choice: PaceInventoryOrderSubjectChoice, picked: readonly number[]) {
+  const fromExtras = picked.filter((paceNumber) => (choice.extraCounts?.get(paceNumber) ?? 0) > 0);
+  return {
+    extrasPaceNumbers: fromExtras,
+    paceNumbers: picked.filter((paceNumber) => !fromExtras.includes(paceNumber)),
+  };
+}
+
+function submitLabelFor(orders: readonly PaceInventoryOrderRequest[]): string {
+  const extras = orders.reduce((total, order) => total + order.extrasPaceNumbers.length, 0);
+  const ordered = orders.reduce((total, order) => total + order.paceNumbers.length, 0);
+  const across = orders.length > 1 ? ` for ${String(orders.length)} subjects` : '';
+  if (extras === 0) {
+    return orders.length > 1 ? `Order ${plural(ordered, 'PACE')}${across}` : 'Create order';
+  }
+  const take = `Take ${String(extras)} from extras`;
+  return `${ordered > 0 ? `${take}, order ${String(ordered)}` : take}${across}`;
 }
 
 export function PaceInventoryOrderModal({
@@ -63,7 +92,9 @@ export function PaceInventoryOrderModal({
   const paceNumbers = selections[subjectId] ?? [];
   const orders: PaceInventoryOrderRequest[] = subjects.flatMap((choice) => {
     const picked = selections[choice.subjectId] ?? [];
-    return picked.length > 0 ? [{ subjectId: choice.subjectId, paceNumbers: picked }] : [];
+    return picked.length > 0
+      ? [{ subjectId: choice.subjectId, ...splitPicks(choice, picked) }]
+      : [];
   });
   const unavailableSubjects = subjects.filter((choice) =>
     (selections[choice.subjectId] ?? []).some(
@@ -71,11 +102,13 @@ export function PaceInventoryOrderModal({
     ),
   );
   const hasUnavailableSelection = unavailableSubjects.length > 0;
-  const totalPaces = orders.reduce((total, order) => total + order.paceNumbers.length, 0);
-  const submitLabel =
-    orders.length > 1
-      ? `Order ${String(totalPaces)} PACEs for ${String(orders.length)} subjects`
-      : 'Create order';
+  const submitLabel = submitLabelFor(orders);
+  const subjectSpares = subject
+    ? subject.availablePaceNumbers.filter(
+        (paceNumber) =>
+          paceNumber > subject.currentPaceNumber && (subject.extraCounts?.get(paceNumber) ?? 0) > 0,
+      ).length
+    : 0;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -104,7 +137,12 @@ export function PaceInventoryOrderModal({
         const done = new Set(error.completedSubjectIds);
         const remaining = orders.filter((order) => !done.has(order.subjectId));
         setSelections(
-          Object.fromEntries(remaining.map((order) => [order.subjectId, order.paceNumbers])),
+          Object.fromEntries(
+            remaining.map((order) => [
+              order.subjectId,
+              [...order.extrasPaceNumbers, ...order.paceNumbers].sort((a, b) => a - b),
+            ]),
+          ),
         );
         if (remaining[0]) setSubjectId(remaining[0].subjectId);
       }
@@ -177,17 +215,26 @@ export function PaceInventoryOrderModal({
                 <span>Current PACE</span>
                 <strong>#{String(subject.currentPaceNumber)}</strong>
               </p>
+              {subjectSpares > 0 ? (
+                <p className="pace-inventory-order__extras" role="note">
+                  {subjectSpares === 1
+                    ? '1 PACE here is already in extras.'
+                    : `${String(subjectSpares)} PACEs here are already in extras.`}{' '}
+                  Picking one takes a spare instead of ordering it.
+                </p>
+              ) : null}
               <PaceCataloguePicker
                 availablePaceNumbers={subject.availablePaceNumbers}
                 currentPaceNumber={subject.currentPaceNumber}
                 disabled={pending}
+                extraCounts={subject.extraCounts}
                 onChange={(next) => {
                   setSelections((current) => ({ ...current, [subjectId]: next }));
                 }}
                 selectedPaceNumbers={paceNumbers}
                 subjectLabel=""
-                title="Choose PACEs to order"
-                description="Select the remaining future PACEs you want to order."
+                title="Choose PACEs"
+                description="Select the future PACEs this student needs next."
               />
             </>
           )}

@@ -29,6 +29,17 @@ Expo, Clerk, Expo Router, typed tRPC wiring, and smoke screens under
 primitives, role journeys, mobile e2e, and EAS internal builds are planned as
 small PRs in `docs/phase-6-mobile-production-build-plan.md`.
 
+## Current session - 2026-12-08 PACE extras stock
+
+- Added a Head-only **Extras** tab to PACE Inventory for spare PACEs held by the school
+  (`PaceExtraStock`, migration `20261208090000_pace_extra_stock`). Design:
+  `docs/pace-extras-stock-design.md`.
+- The quick-order modal now marks PACEs held in extras. Picked spares are taken from stock and
+  the rest ordered, atomically, through `academicInventory.orderWithExtras`; supply rows record
+  source `Extras`.
+- Decision (product owner, 2026-12-08): extras stay Head-only, like the rest of PACE Inventory.
+- Follow-up: mobile staff inventory does not show or use extras yet.
+
 ## Current session - 2026-10-28 app store review tenant
 
 Working branch: `feat/app-review-tenant` (from `origin/main`, not pushed). Design: `docs/app-review-tenant.md`.

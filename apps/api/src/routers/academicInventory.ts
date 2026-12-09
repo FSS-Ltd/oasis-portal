@@ -1,4 +1,5 @@
 import {
+  addPaceExtrasInput,
   availablePacesAhead,
   ACE_SUBJECT_CODES,
   bulkPaceInventoryOrderInput,
@@ -10,6 +11,7 @@ import {
   type DiagnosticTest,
   markPaceOrdersInTransitInput,
   markPaceOrdersDeliveredInput,
+  orderWithExtrasInput,
   PACE_CATALOGUE,
   createPaceGapPlanInput,
   paceInventoryOrderInput,
@@ -18,6 +20,7 @@ import {
   paceGapPaceNumber,
   requiresPaceReorder,
   resolvePaceGapPlanInput,
+  setPaceExtraQuantityInput,
   updatePaceGapPlanInput,
 } from '@oasis/domain';
 import { TRPCError } from '@trpc/server';
@@ -282,6 +285,16 @@ async function withSerializableInventoryRls<T>(
       });
     }
     throw error;
+  }
+}
+
+async function requireAceSubject(tx: RlsTx, subjectId: string): Promise<void> {
+  const subject = await tx.subject.findFirst({
+    where: { id: subjectId, active: true, code: { in: [...ACE_SUBJECT_CODES] } },
+    select: { id: true },
+  });
+  if (!subject) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'subject is not an active ACE subject' });
   }
 }
 
@@ -690,6 +703,150 @@ export const academicInventoryRouter = router({
         return result;
       });
     }),
+
+  extrasStock: roleProcedure('Head').query(({ ctx }) =>
+    ctx.withRls(async (tx) => {
+      const [subjects, rows] = await Promise.all([
+        tx.subject.findMany({
+          where: { active: true, code: { in: [...ACE_SUBJECT_CODES] } },
+          select: { id: true, code: true, name: true },
+          orderBy: { name: 'asc' },
+        }),
+        tx.paceExtraStock.findMany({
+          where: {
+            quantity: { gt: 0 },
+            subject: { active: true, code: { in: [...ACE_SUBJECT_CODES] } },
+          },
+          select: { subjectId: true, paceNumber: true, quantity: true, updatedAt: true },
+          orderBy: [{ subjectId: 'asc' }, { paceNumber: 'asc' }],
+        }),
+      ]);
+      return { subjects, rows };
+    }),
+  ),
+
+  addExtras: roleProcedure('Head')
+    .input(addPaceExtrasInput)
+    .mutation(({ ctx, input }) =>
+      withSerializableInventoryRls(ctx, async (tx) => {
+        await requireAceSubject(tx, input.subjectId);
+        for (const paceNumber of input.paceNumbers) {
+          await tx.paceExtraStock.upsert({
+            where: { subjectId_paceNumber: { subjectId: input.subjectId, paceNumber } },
+            create: {
+              subjectId: input.subjectId,
+              paceNumber,
+              quantity: input.quantity,
+              updatedById: ctx.user.id,
+            },
+            update: { quantity: { increment: input.quantity }, updatedById: ctx.user.id },
+          });
+        }
+        await tx.auditLog.create({
+          data: {
+            userId: ctx.user.id,
+            action: 'Create',
+            entity: 'PaceExtraStock',
+            meta: {
+              subjectId: input.subjectId,
+              paceNumbers: input.paceNumbers,
+              quantity: input.quantity,
+            },
+          },
+        });
+        return { count: input.paceNumbers.length };
+      }),
+    ),
+
+  setExtraQuantity: roleProcedure('Head')
+    .input(setPaceExtraQuantityInput)
+    .mutation(({ ctx, input }) =>
+      withSerializableInventoryRls(ctx, async (tx) => {
+        await requireAceSubject(tx, input.subjectId);
+        const key = { subjectId: input.subjectId, paceNumber: input.paceNumber };
+        const row = await tx.paceExtraStock.upsert({
+          where: { subjectId_paceNumber: key },
+          create: { ...key, quantity: input.quantity, updatedById: ctx.user.id },
+          update: { quantity: input.quantity, updatedById: ctx.user.id },
+          select: { subjectId: true, paceNumber: true, quantity: true },
+        });
+        await tx.auditLog.create({
+          data: {
+            userId: ctx.user.id,
+            action: 'Update',
+            entity: 'PaceExtraStock',
+            meta: { ...key, quantity: input.quantity },
+          },
+        });
+        return row;
+      }),
+    ),
+
+  orderWithExtras: roleProcedure('Head')
+    .input(orderWithExtrasInput)
+    .mutation(({ ctx, input }) =>
+      withSerializableInventoryRls(ctx, async (tx) => {
+        const { studentId, subjectId, extrasPaceNumbers, orderPaceNumbers } = input;
+        await requireAssignment(tx, { studentId, subjectId });
+        await requirePaceNumbersAvailable(tx, {
+          studentId,
+          subjectId,
+          paceNumbers: [...extrasPaceNumbers, ...orderPaceNumbers],
+        });
+        for (const paceNumber of extrasPaceNumbers) {
+          // The quantity guard makes the last spare go to exactly one request.
+          const taken = await tx.paceExtraStock.updateMany({
+            where: { subjectId, paceNumber, quantity: { gt: 0 } },
+            data: { quantity: { decrement: 1 }, updatedById: ctx.user.id },
+          });
+          if (taken.count !== 1) {
+            throw new TRPCError({
+              code: 'CONFLICT',
+              message: `No extra PACE #${String(paceNumber)} is left in stock. Refresh and try again.`,
+            });
+          }
+        }
+        if (extrasPaceNumbers.length > 0) {
+          await tx.studentPaceSupply.createMany({
+            data: extrasPaceNumbers.map((paceNumber) => ({
+              studentId,
+              subjectId,
+              paceNumber,
+              source: 'Extras' as const,
+              createdById: ctx.user.id,
+            })),
+          });
+          await tx.auditLog.create({
+            data: {
+              userId: ctx.user.id,
+              action: 'Create',
+              entity: 'StudentPaceSupply',
+              meta: { studentId, subjectId, paceNumbers: extrasPaceNumbers, source: 'Extras' },
+            },
+          });
+        }
+        if (orderPaceNumbers.length > 0) {
+          await tx.paceInventoryOrder.createMany({
+            data: orderPaceNumbers.map((paceNumber) => ({
+              studentId,
+              subjectId,
+              paceNumber,
+              status: 'Ordered' as const,
+              createdById: ctx.user.id,
+            })),
+          });
+          await tx.auditLog.create({
+            data: {
+              userId: ctx.user.id,
+              action: 'Create',
+              entity: 'PaceInventoryOrder',
+              meta: { studentId, subjectId, paceNumbers: orderPaceNumbers },
+            },
+          });
+        }
+        return { fromExtras: extrasPaceNumbers.length, ordered: orderPaceNumbers.length };
+      }),
+    ),
 
   updateOrderStatus: roleProcedure('Head')
     .input(paceInventoryStatusInput)
